@@ -77,6 +77,14 @@ li button[aria-current="true"] span:nth-child(2){font-weight:400;color:var(--dot
 .marquee span{padding-right:.4em}
 @keyframes run{to{transform:translateX(-50%)}}
 @media(prefers-reduced-motion:reduce){.marquee div{animation:none}}
+.lists{display:flex;flex-wrap:wrap;gap:8px;margin-block:4px 12px}
+.lists button{border:1px solid var(--line);border-radius:99px;padding:8px 14px;text-transform:uppercase;max-width:100%;overflow-wrap:anywhere}
+.lists button[aria-pressed="true"]{background:var(--fg);border-color:var(--fg);color:var(--bg)}
+#newform{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+#newname{flex:1;min-width:0;font:16px var(--sans);background:none;color:var(--fg);border:0;border-bottom:1px solid var(--fg);border-radius:0;padding:6px 0}
+.tools{display:flex;justify-content:space-between;gap:12px;margin-bottom:10px}
+.tools button{text-transform:uppercase}
+ol:empty{display:none}
 </style>
 <style>
 [hidden]{display:none!important}
@@ -93,20 +101,22 @@ li .del{width:32px;min-height:44px;color:var(--mute);font-size:18px}
 <div class="spread">
  <section class="stage">
   <canvas id="globe" tabindex="0" role="img" aria-label="Dotted shape. Drag or use arrow keys to spin it."></canvas>
-  <div class="caption mono"><span id="formula"></span><span>[ Drag to spin ]</span></div>
  </section>
  <section class="side">
   <div class="now">
    <div class="mono" id="state">Paused</div>
    <h2 id="title"></h2>
-   <p class="note" id="note"></p>
    <p class="hand" id="hand">press play</p>
    <div class="wave"><canvas id="wave" aria-hidden="true"></canvas><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position in track"></div>
    <div class="times mono"><span id="cur">0:00</span><span id="dur">0:00</span></div>
    <div class="transport"><button id="prev">Back</button><button id="play">Play</button><button id="next">Next</button></div>
    <div class="opts mono"><button id="shuffle" aria-pressed="false">Shuffle</button><button id="repeat" aria-pressed="false">Repeat one</button><label>Vol <input type="range" id="vol" min="0" max="1" step="0.01" value="0.8"></label></div>
   </div>
+  <div class="lists mono" id="lists" role="group" aria-label="Playlists"></div>
+  <form id="newform" hidden><input id="newname" maxlength="40" placeholder="Playlist name" aria-label="Playlist name" autocomplete="off"><button class="mono">Create</button><button class="mono" type="button" id="cancel">Cancel</button></form>
+  <div class="tools mono" id="tools" hidden><button id="edit"></button><button id="del"></button></div>
   <ol id="list"></ol>
+  <p class="mono" id="empty" hidden>No songs yet. Tap “Choose songs”.</p>
   <button class="add mono" id="add">+ Add your own music</button>
   <input type="file" id="file" accept="audio/*,.flac" multiple hidden>
   <p class="mono" id="msg" role="status"></p>
@@ -120,10 +130,10 @@ li .del{width:32px;min-height:44px;color:var(--mute);font-size:18px}
 const $=id=>document.getElementById(id), audio=$('audio'), TAU=Math.PI*2, RATE=22050;
 /* ---- built-in loops, synthesised here ---- */
 const demos=[
- {name:'Sphere',note:'A slow morning loop.',shape:0,f:'x² + y² + z² = 1',bpm:72,ch:[[57,60,64,71],[53,57,60,64],[48,55,59,64],[55,59,62,69]],step:[0,1,2,3,2,1,2,3],beat:.25},
- {name:'Trefoil',note:'Three turns, same knot.',shape:1,f:'r = 2 + cos 3t,  z = sin 3t',bpm:96,ch:[[50,57,60,65],[55,59,62,65],[48,55,59,64],[57,60,64,67]],step:[0,2,1,3,0,2,3,1],beat:.55},
- {name:'Torus',note:'Round and back again.',shape:2,f:'(√(x² + y²) − R)² + z² = r²',bpm:112,ch:[[52,55,59,62],[48,52,55,59],[55,59,62,66],[50,54,57,64]],step:[3,1,2,0,3,1,2,0],beat:.8},
- {name:'Möbius',note:'One side, somehow.',shape:3,f:'r = 1 + v cos θ/2',bpm:60,ch:[[53,60,64,69],[52,59,62,67],[50,57,60,65],[48,55,59,62]],step:[0,1,3,2,1,2,3,1],beat:0}];
+ {name:'Sphere',shape:0,bpm:72,ch:[[57,60,64,71],[53,57,60,64],[48,55,59,64],[55,59,62,69]],step:[0,1,2,3,2,1,2,3],beat:.25},
+ {name:'Trefoil',shape:1,bpm:96,ch:[[50,57,60,65],[55,59,62,65],[48,55,59,64],[57,60,64,67]],step:[0,2,1,3,0,2,3,1],beat:.55},
+ {name:'Torus',shape:2,bpm:112,ch:[[52,55,59,62],[48,52,55,59],[55,59,62,66],[50,54,57,64]],step:[3,1,2,0,3,1,2,0],beat:.8},
+ {name:'Möbius',shape:3,bpm:60,ch:[[53,60,64,69],[52,59,62,67],[50,57,60,65],[48,55,59,62]],step:[0,1,3,2,1,2,3,1],beat:0}];
 const hz=m=>440*Math.pow(2,(m-69)/12);
 function synth(d){
  const e=60/d.bpm/2, bar=e*8, out=new Float32Array(Math.round(bar*8*RATE));
@@ -148,16 +158,45 @@ const fmt=t=>!isFinite(t)?'–:––':Math.floor(t/60)+':'+String(Math.floor(t%
 function prepare(t){if(!t.url){const s=synth(t);t.url=wav(s);t.peaks=peaks(s)}}
 function load(i,go){
  cur=(i+tracks.length)%tracks.length;const t=tracks[cur];prepare(t);
- audio.src=t.url;$('title').textContent=t.name;document.querySelectorAll('.marquee span').forEach(e=>e.textContent=(t.name+' · ').repeat(2));$('note').textContent=t.note;$('formula').textContent=t.f;
- $('page').textContent=(cur+1)+' / '+tracks.length;$('dur').textContent=fmt(t.len);$('cur').textContent='0:00';$('seek').value=0;$('msg').textContent='';
+ audio.src=t.url;$('title').textContent=t.name;document.querySelectorAll('.marquee span').forEach(e=>e.textContent=(t.name+' · ').repeat(2));
+ $('dur').textContent=fmt(t.len);$('cur').textContent='0:00';$('seek').value=0;$('msg').textContent='';
  list();if(go)play();
 }
 function play(){audio.play().catch(()=>$('msg').textContent='Press Play to start this track.')}
-function list(){const ol=$('list');ol.replaceChildren(...tracks.map((t,i)=>{const li=document.createElement('li'),b=document.createElement('button');
- [String(i+1).padStart(2,'0'),t.name,fmt(t.len)].forEach((x,k)=>{const s=document.createElement('span');s.textContent=x;if(k!==1)s.className='mono';b.append(s)});
- if(i===cur)b.setAttribute('aria-current','true');b.onclick=()=>i===cur?toggle():load(i,true);li.append(b);if(t.id){const x=document.createElement('button');x.className='del';x.textContent='×';x.setAttribute('aria-label','Remove '+t.name);x.onclick=()=>removeTrack(t);li.append(x)}return li}))}
+const idOf=t=>t.id||'d:'+t.name;
+let lists=[],view=null,queue=null,editing=false,armedDel=0;
+try{const v=JSON.parse(localStorage.getItem('solen-lists'));if(Array.isArray(v))lists=v.filter(l=>l&&Array.isArray(l.songs))}catch(e){}
+function save(){try{localStorage.setItem('solen-lists',JSON.stringify(lists))}catch(e){$('msg').textContent='Playlists could not be saved here.'}}
+const byId=k=>lists.find(l=>l.id===k);
+function order(k){const l=byId(k);const o=l?l.songs.map(id=>tracks.findIndex(t=>idOf(t)===id)).filter(i=>i>=0):[];return o.length?o:tracks.map((t,i)=>i)}
+function count(){const o=order(queue),p=o.indexOf(cur);$('page').textContent=p<0?'– / '+o.length:(p+1)+' / '+o.length}
+function chip(label,on,fn){const b=document.createElement('button');b.type='button';b.textContent=label;if(on!==null)b.setAttribute('aria-pressed',on);b.onclick=fn;return b}
+function openList(k){view=k;editing=false;armedDel=0;list()}
+function list(){
+ const l=byId(view);
+ $('lists').replaceChildren(chip('All songs',!l,()=>openList(null)),...lists.map(p=>chip(p.name,p===l,()=>openList(p.id))),chip('+ New playlist',null,()=>{$('newform').hidden=false;$('newname').focus()}));
+ $('tools').hidden=!l;$('edit').textContent=editing?'Done':'Choose songs';$('del').textContent=armedDel?'Tap again to delete':'Delete playlist';
+ const rows=!l||editing?tracks.map((t,i)=>i):l.songs.map(id=>tracks.findIndex(t=>idOf(t)===id)).filter(i=>i>=0);
+ $('empty').hidden=rows.length>0;
+ $('list').replaceChildren(...rows.map((i,n)=>{const t=tracks[i],li=document.createElement('li'),b=document.createElement('button'),has=l&&l.songs.includes(idOf(t));
+  [editing?(has?'✓':'+'):String(n+1).padStart(2,'0'),t.name,fmt(t.len)].forEach((x,k)=>{const e=document.createElement('span');e.textContent=x;if(k!==1)e.className='mono';b.append(e)});
+  if(editing){b.setAttribute('aria-pressed',has);b.onclick=()=>{const id=idOf(t);l.songs=has?l.songs.filter(x=>x!==id):[...l.songs,id];save();list()}}
+  else{if(i===cur)b.setAttribute('aria-current','true');b.onclick=()=>{queue=view;i===cur?(count(),toggle()):load(i,true)}}
+  li.append(b);
+  if(t.id&&!l){const x=document.createElement('button');x.className='del';x.textContent='×';x.setAttribute('aria-label','Remove '+t.name);x.onclick=()=>removeTrack(t);li.append(x)}
+  return li}));
+ count();
+}
+$('newform').onsubmit=e=>{e.preventDefault();const name=$('newname').value.trim();if(!name){$('newname').focus();return}
+ const l={id:'p'+Date.now(),name,songs:[]};lists.push(l);save();$('newname').value='';$('newform').hidden=true;view=l.id;editing=true;list()};
+$('cancel').onclick=()=>{$('newname').value='';$('newform').hidden=true};
+$('edit').onclick=()=>{editing=!editing;list()};
+$('del').onclick=()=>{if(Date.now()-armedDel>4000){armedDel=Date.now();list();return}
+ lists=lists.filter(l=>l.id!==view);if(queue===view)queue=null;save();openList(null)};
 const toggle=()=>audio.paused?play():audio.pause();
-function step(d){const go=!audio.paused||audio.ended;if(shuffle&&tracks.length>1){let i;do i=Math.floor(Math.random()*tracks.length);while(i===cur);load(i,go)}else load(cur+d,go)}
+function step(d){const go=!audio.paused||audio.ended,o=order(queue);let p=o.indexOf(cur),i;
+ if(shuffle&&o.length>1){do i=o[Math.floor(Math.random()*o.length)];while(i===cur)}else i=o[p<0?0:(p+d+o.length)%o.length];
+ load(i,go)}
 $('play').onclick=toggle;
 $('next').onclick=()=>step(1);
 $('prev').onclick=()=>audio.currentTime>3?audio.currentTime=0:step(-1);
@@ -174,20 +213,22 @@ let ac;
 const dbReady=new Promise((ok,no)=>{const r=indexedDB.open('solen-player',1);r.onupgradeneeded=()=>r.result.createObjectStore('tracks',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
 async function store(mode,act){const db=await dbReady;return new Promise((ok,no)=>{const tx=db.transaction('tracks',mode),req=act(tx.objectStore('tracks'));tx.oncomplete=()=>ok(req.result);tx.onerror=tx.onabort=()=>no(tx.error)})}
 const keep=t=>store('readwrite',o=>o.put({id:t.id,name:t.name,blob:t.blob,len:t.len,peaks:t.peaks}));
-function own(r){const k=tracks.length%4;return {...r,note:'From your library.',shape:k,f:demos[k].f,url:URL.createObjectURL(r.blob)}}
+function own(r){const k=tracks.length%4;return {...r,shape:k,url:URL.createObjectURL(r.blob)}}
 async function measure(t){if(t.blob.size>150e6)return;try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();const a=await ac.decodeAudioData(await t.blob.arrayBuffer());t.peaks=peaks(a.getChannelData(0));t.len=a.duration;list();if(tracks.includes(t))await keep(t)}catch(e){}}
 async function addFiles(files){const ok=[...files].filter(f=>f.type.startsWith('audio')||/\.(mp3|m4a|wav|ogg|flac|aac)$/i.test(f.name));
  if(!ok.length){$('msg').textContent='Those are not audio files.';return}
  const added=ok.map((f,n)=>{const blob=/\.flac$/i.test(f.name)?new Blob([f],{type:'audio/flac'}):f;const t=own({id:Date.now()+'-'+n+'-'+Math.random().toString(36).slice(2,7),name:f.name.replace(/\.[^.]+$/,''),blob,len:NaN,peaks:Array(1200).fill(.25)});tracks.push(t);return t});
- load(tracks.indexOf(added[0]),true);
+ const l=byId(view);if(l){l.songs.push(...added.map(idOf));save()}
+ queue=view;load(tracks.indexOf(added[0]),true);
  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
  let failed=0;for(const t of added){try{await keep(t)}catch(e){failed++;continue}await measure(t)}
  $('msg').textContent=failed?failed+' file(s) could not be saved. Your device may be out of space.':'Saved to your library.';}
 async function removeTrack(t){if(!confirm('Remove "'+t.name+'" from your library?'))return;
  try{await store('readwrite',o=>o.delete(t.id))}catch(e){$('msg').textContent='Could not remove that track.';return}
+ lists.forEach(l=>l.songs=l.songs.filter(id=>id!==t.id));save();
  const i=tracks.indexOf(t),playing=tracks[cur];tracks.splice(i,1);URL.revokeObjectURL(t.url);
- if(playing===t){audio.pause();load(Math.min(i,tracks.length-1),false)}else{cur=tracks.indexOf(playing);$('page').textContent=(cur+1)+' / '+tracks.length;list()}}
-async function restore(){try{const rows=await store('readonly',o=>o.getAll());rows.sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true})).forEach(r=>tracks.push(own(r)));$('page').textContent=(cur+1)+' / '+tracks.length;list()}catch(e){$('msg').textContent='This browser cannot save a library.'}}
+ if(playing===t){audio.pause();load(Math.min(i,tracks.length-1),false)}else{cur=tracks.indexOf(playing);list()}}
+async function restore(){try{const rows=await store('readonly',o=>o.getAll());rows.sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true})).forEach(r=>tracks.push(own(r)));list()}catch(e){$('msg').textContent='This browser cannot save a library.'}}
 $('add').onclick=()=>$('file').click();
 $('file').onchange=e=>{addFiles(e.target.files);e.target.value=''};
 addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drag')});
